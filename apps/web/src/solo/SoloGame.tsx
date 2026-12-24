@@ -70,7 +70,7 @@ export function SoloGame({ difficulty, theme, onToggleTheme, onExit, onPlayAgain
           notes={g.state.notes}
           given={g.state.given}
           hintSet={g.state.hintSet}
-          conflicts={g.conflicts}
+          conflicts={g.wrong}
           sel={g.state.sel}
           onSelect={g.select}
         />
