@@ -6,6 +6,7 @@ for Redis pub/sub across stateless gateways without changing the protocol.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from dataclasses import dataclass
 from typing import Protocol
@@ -27,6 +28,8 @@ class Player:
     socket: Socket | None = None
     match_id: str | None = None
     is_bot: bool = False
+    # arrival number of the current socket; see ConnectionManager.connect
+    _arrival: int = 0
     # simple per-connection move-rate accounting (token-bucket-ish)
     _window_start: float = 0.0
     _window_count: int = 0
@@ -39,16 +42,27 @@ class Player:
 class ConnectionManager:
     def __init__(self) -> None:
         self.players: dict[str, Player] = {}
+        self._arrivals = itertools.count(1)
 
-    def connect(self, player_id: str, handle: str, socket: Socket, rating: int) -> Player:
-        existing = self.players.get(player_id)
-        if existing is not None:
-            existing.socket = socket
-            existing.handle = handle
-            existing.rating = rating
-            return existing
-        player = Player(id=player_id, handle=handle, rating=rating, socket=socket)
-        self.players[player_id] = player
+    def arrive(self) -> int:
+        """Number a new connection. Call before awaiting anything, so that the
+        numbers follow the order in which connections were opened."""
+        return next(self._arrivals)
+
+    def connect(
+        self, player_id: str, handle: str, socket: Socket, rating: int, arrival: int
+    ) -> Player:
+        """Make ``socket`` the player's current one, unless a newer connection of
+        theirs is already registered: the older may have loaded more slowly, and
+        must not take over from it."""
+        player = self.players.get(player_id)
+        if player is None:
+            player = self.players[player_id] = Player(id=player_id, handle=handle)
+        if arrival > player._arrival:
+            player._arrival = arrival
+            player.socket = socket
+            player.handle = handle
+            player.rating = rating
         return player
 
     def register_bot(self, player_id: str, handle: str, rating: int) -> Player:

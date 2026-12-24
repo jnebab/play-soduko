@@ -49,9 +49,9 @@ export function peersOf(idx: number): readonly number[] {
 
 /**
  * Duplicate-conflict detection. Returns the set of cell indices whose digit
- * collides with at least one peer holding the same digit. This is the ONLY
- * error signal available on the client (no solution here) — it powers the
- * instant red highlight in solo and the local "for feel" highlight in arena.
+ * collides with at least one peer holding the same digit. In arena this is the
+ * only error signal available locally (no solution on the client) — it powers
+ * the "for feel" highlight until the server's moveAck arrives.
  */
 export function findConflicts(board: Board): Set<number> {
   const conflicts = new Set<number>();

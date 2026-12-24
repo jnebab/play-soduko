@@ -3,6 +3,7 @@ import type { Difficulty, MatchResult, PlayerPublic } from "@sudoku/engine";
 
 export interface ArenaContext {
   matchId: string | null;
+  youId: string | null;
   difficulty: Difficulty | null;
   players: PlayerPublic[];
   secondsLeft: number;
@@ -13,18 +14,32 @@ export interface ArenaContext {
 
 export type ArenaEvent =
   | { type: "CONNECTED" }
-  | { type: "MATCH_FOUND"; matchId: string; players: PlayerPublic[]; difficulty: Difficulty }
+  | {
+      type: "MATCH_FOUND";
+      matchId: string;
+      youId: string;
+      players: PlayerPublic[];
+      difficulty: Difficulty;
+    }
   | { type: "COUNTDOWN"; secondsLeft: number }
   | { type: "MATCH_START"; startTs: number; players: PlayerPublic[] }
+  | {
+      type: "RESUME";
+      matchId: string;
+      youId: string;
+      players: PlayerPublic[];
+      difficulty: Difficulty;
+      startTs: number;
+    }
   | { type: "MATCH_OVER"; results: MatchResult[] }
   | { type: "SERVER_ERROR"; code: string; message: string };
 
 /**
  * Match lifecycle, mirroring docs/ARCHITECTURE.md:
  *   connecting → queue → countdown → playing → finished
- * with a terminal `failed` state for protocol errors. Reconnection does not
- * change phase (the socket layer handles it); a stateSnapshot simply refreshes
- * board/opponent data held outside this machine.
+ * with a terminal `failed` state for protocol errors. The server can resume a
+ * running match (after a reload or a dropped connection) or end it (somebody
+ * finished or left) at any moment, so those two are accepted in every phase.
  */
 export const arenaMachine = setup({
   types: {
@@ -34,7 +49,8 @@ export const arenaMachine = setup({
   actions: {
     setMatch: assign(({ event }) => {
       if (event.type !== "MATCH_FOUND") return {};
-      return { matchId: event.matchId, players: event.players, difficulty: event.difficulty };
+      const { matchId, youId, players, difficulty } = event;
+      return { matchId, youId, players, difficulty };
     }),
     setCountdown: assign(({ event }) =>
       event.type === "COUNTDOWN" ? { secondsLeft: event.secondsLeft } : {},
@@ -42,6 +58,11 @@ export const arenaMachine = setup({
     setStart: assign(({ event }) =>
       event.type === "MATCH_START" ? { startTs: event.startTs, players: event.players } : {},
     ),
+    setResume: assign(({ event }) => {
+      if (event.type !== "RESUME") return {};
+      const { matchId, youId, players, difficulty, startTs } = event;
+      return { matchId, youId, players, difficulty, startTs };
+    }),
     setResults: assign(({ event }) =>
       event.type === "MATCH_OVER" ? { results: event.results } : {},
     ),
@@ -54,6 +75,7 @@ export const arenaMachine = setup({
   initial: "connecting",
   context: {
     matchId: null,
+    youId: null,
     difficulty: null,
     players: [],
     secondsLeft: 3,
@@ -63,6 +85,8 @@ export const arenaMachine = setup({
   },
   on: {
     SERVER_ERROR: { target: ".failed", actions: "setError" },
+    RESUME: { target: ".playing", actions: "setResume" },
+    MATCH_OVER: { target: ".finished", actions: "setResults" },
   },
   states: {
     connecting: {
@@ -77,9 +101,7 @@ export const arenaMachine = setup({
         MATCH_START: { target: "playing", actions: "setStart" },
       },
     },
-    playing: {
-      on: { MATCH_OVER: { target: "finished", actions: "setResults" } },
-    },
+    playing: {},
     finished: { type: "final" },
     failed: {},
   },

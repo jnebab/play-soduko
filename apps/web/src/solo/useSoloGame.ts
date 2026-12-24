@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   emptyNotes,
-  findConflicts,
   peersOf,
   remainingDigits,
   type Board,
@@ -173,7 +172,8 @@ export interface SoloGame {
   state: SoloState;
   time: number;
   paused: boolean;
-  conflicts: Set<number>;
+  /** filled cells that don't match the solution — these render red */
+  wrong: Set<number>;
   remaining: number[];
   select: (idx: number) => void;
   place: (digit: number) => void;
@@ -202,14 +202,20 @@ export function useSoloGame(difficulty: Difficulty): SoloGame {
     solvedAt.current = time;
   }
 
-  const conflicts = useMemo(() => findConflicts(state.board), [state.board]);
+  const wrong = useMemo(() => {
+    const cells = new Set<number>();
+    state.board.forEach((v, i) => {
+      if (v !== 0 && v !== state.solution[i]) cells.add(i);
+    });
+    return cells;
+  }, [state.board, state.solution]);
   const remaining = useMemo(() => remainingDigits(state.board), [state.board]);
 
   return {
     state,
     time: state.status === "solved" ? (solvedAt.current ?? time) : time,
     paused,
-    conflicts,
+    wrong,
     remaining,
     select: useCallback((idx) => dispatch({ type: "select", idx }), []),
     place: useCallback((digit) => dispatch({ type: "place", digit }), []),

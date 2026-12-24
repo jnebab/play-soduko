@@ -62,10 +62,12 @@ stateDiagram-v2
   Queue --> Countdown: match found
   Countdown --> Playing: GO (broadcast startTs)
   Playing --> Finished: first correct completion
+  Countdown --> Finished: opponent left
+  Playing --> Finished: opponent left
   Finished --> [*]
   Playing --> Playing: reconnect → stateSnapshot
 ```
-On reconnect (common on mobile) the server replays a `stateSnapshot`: your board, opponents' shadow grids, and elapsed. Heartbeat ping/pong; grace window before forfeit.
+On reconnect (common on mobile) the server replays a `stateSnapshot`: your board, opponents' shadow grids, and elapsed. Heartbeat ping/pong; a 60-second grace window (`FORFEIT_GRACE_SECONDS`) before a disconnected player forfeits.
 
 ## Integrity & anti-cheat
 - **Solution never ships** — clients get givens only; correctness is a server reply.

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from app.identity import public_id
+
 from .conftest import seed_puzzle
 
 # A known valid solution.
@@ -38,11 +40,10 @@ def _read_until(ws, t: str, sink: list | None = None) -> dict:
 def test_server_decides_winner_and_no_digit_leaks():
     seed_puzzle(GIVENS, SOLUTION, difficulty="easy")
     from app.main import app
-
     with TestClient(app) as client:
         with (
-            client.websocket_connect("/ws?id=alice&handle=Alice") as wa,
-            client.websocket_connect("/ws?id=bob&handle=Bob") as wb,
+            client.websocket_connect("/ws?key=alice&handle=Alice") as wa,
+            client.websocket_connect("/ws?key=bob&handle=Bob") as wb,
         ):
             wa.send_json({"t": "joinQueue", "difficulty": "easy"})
             wb.send_json({"t": "joinQueue", "difficulty": "easy"})
@@ -63,10 +64,10 @@ def test_server_decides_winner_and_no_digit_leaks():
 
         # --- the server picked the winner ---
         res_a = {r["playerId"]: r for r in over_a["results"]}
-        assert res_a["alice"]["placement"] == 1
-        assert res_a["alice"]["finishMs"] is not None
-        assert res_a["bob"]["placement"] == 2
-        assert res_a["bob"]["finishMs"] is None
+        assert res_a[public_id("alice")]["placement"] == 1
+        assert res_a[public_id("alice")]["finishMs"] is not None
+        assert res_a[public_id("bob")]["placement"] == 2
+        assert res_a[public_id("bob")]["finishMs"] is None
 
         # --- Bob (the loser) never saw an opponent digit ---
         for frame in b_frames:
@@ -94,7 +95,7 @@ def test_bot_fallback_starts_a_match_for_a_solo_player():
     try:
         with (
             TestClient(app) as client,
-            client.websocket_connect("/ws?id=lonely&handle=Lonely") as ws,
+            client.websocket_connect("/ws?key=lonely&handle=Lonely") as ws,
         ):
             ws.send_json({"t": "joinQueue", "difficulty": "easy"})
 
@@ -109,7 +110,7 @@ def test_bot_fallback_starts_a_match_for_a_solo_player():
             over = _read_until(ws, "matchOver")
             res = {r["playerId"]: r for r in over["results"]}
             # the idle human loses; the bot completes and wins
-            assert res["lonely"]["placement"] == 2
+            assert res[public_id("lonely")]["placement"] == 2
             assert res[bot["id"]]["placement"] == 1
             assert res[bot["id"]]["finishMs"] is not None
     finally:
@@ -122,8 +123,8 @@ def test_reconnect_replays_snapshot():
 
     with TestClient(app) as client:
         with (
-            client.websocket_connect("/ws?id=carol&handle=Carol") as wc,
-            client.websocket_connect("/ws?id=dave&handle=Dave") as wd,
+            client.websocket_connect("/ws?key=carol&handle=Carol") as wc,
+            client.websocket_connect("/ws?key=dave&handle=Dave") as wd,
         ):
             wc.send_json({"t": "joinQueue", "difficulty": "easy"})
             wd.send_json({"t": "joinQueue", "difficulty": "easy"})
@@ -135,7 +136,7 @@ def test_reconnect_replays_snapshot():
             _read_until(wc, "moveAck")
 
         # new connection with the same id mid-match -> snapshot replay
-        with client.websocket_connect("/ws?id=carol&handle=Carol") as wc2:
+        with client.websocket_connect("/ws?key=carol&handle=Carol") as wc2:
             snap = _read_until(wc2, "stateSnapshot")
             assert snap["you"]["cells"][72] == SOLUTION[72]
             assert len(snap["opponents"]) == 1

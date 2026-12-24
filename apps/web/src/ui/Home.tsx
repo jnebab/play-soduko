@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { CLUE_TARGETS, DIFFICULTIES, type Difficulty } from "@sudoku/engine";
 import { I, Svg } from "../icons.js";
+import { ViewToggle } from "./ViewToggle.js";
+import type { ViewMode } from "./viewMode.js";
 
 const EST: Record<Difficulty, string> = {
   easy: "~5 min",
@@ -15,21 +17,34 @@ export type Mode = "solo" | "arena";
 export interface HomeProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  view: ViewMode;
+  onToggleView: () => void;
   onStartSolo: (difficulty: Difficulty) => void;
   onQuickMatch: (difficulty: Difficulty) => void;
   onJoinRoom: (code: string) => void;
 }
 
-export function Home({ theme, onToggleTheme, onStartSolo, onQuickMatch, onJoinRoom }: HomeProps) {
+export function Home({
+  theme,
+  onToggleTheme,
+  view,
+  onToggleView,
+  onStartSolo,
+  onQuickMatch,
+  onJoinRoom,
+}: HomeProps) {
   const [mode, setMode] = useState<Mode>("solo");
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [code, setCode] = useState("");
 
   return (
     <div className="start">
-      <button type="button" className="icon-btn theme-fab" onClick={onToggleTheme}>
-        <Svg d={theme === "light" ? I.moon : I.sun} />
-      </button>
+      <div className="hgroup theme-fab">
+        <ViewToggle view={view} onToggle={onToggleView} />
+        <button type="button" className="icon-btn" onClick={onToggleTheme}>
+          <Svg d={theme === "light" ? I.moon : I.sun} />
+        </button>
+      </div>
 
       <div className="brand">
         <div className="mk">

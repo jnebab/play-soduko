@@ -1,41 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMachine } from "@xstate/react";
 import {
-  emptyBoard,
-  emptyNotes,
   findConflicts,
-  peersOf,
   remainingDigits,
-  type Board,
-  type Notes,
+  type Difficulty,
   type ServerMsg,
   type ShadowProgress,
 } from "@sudoku/engine";
 import { WS_URL } from "../config.js";
+import { setActiveMatch } from "./activeMatch.js";
 import { arenaMachine } from "./arenaMachine.js";
+import {
+  applyAck,
+  applyMove,
+  freshBoard,
+  fromSnapshot,
+  isMove,
+  type BoardState,
+  type Move,
+} from "./boardState.js";
 import { getIdentity } from "./identity.js";
 import { WsClient, type ConnectionState } from "./wsClient.js";
 
 export type ArenaIntent =
-  | { kind: "queue"; difficulty: import("@sudoku/engine").Difficulty }
-  | { kind: "room"; code: string };
-
-interface BoardState {
-  board: Board;
-  given: boolean[];
-  notes: Notes;
-  /** cells the server has told us are wrong (moveAck.ok === false) */
-  wrong: Set<number>;
-  mistakes: number;
-}
-
-const freshBoard = (): BoardState => ({
-  board: emptyBoard(),
-  given: new Array<boolean>(81).fill(false),
-  notes: emptyNotes(),
-  wrong: new Set<number>(),
-  mistakes: 0,
-});
+  | { kind: "queue"; difficulty: Difficulty }
+  | { kind: "room"; code: string }
+  | { kind: "resume"; matchId: string };
 
 export function useArena(intent: ArenaIntent) {
   const identity = useMemo(getIdentity, []);
@@ -48,15 +38,25 @@ export function useArena(intent: ArenaIntent) {
   const [serverOffset, setServerOffset] = useState(0);
 
   const clientRef = useRef<WsClient | null>(null);
-  const startedRef = useRef(false);
+  /** the match we are in; while set, reconnecting resumes it instead of queueing */
+  const matchRef = useRef<string | null>(intent.kind === "resume" ? intent.matchId : null);
+  /** moves made while offline, to be replayed over the next snapshot */
+  const unsentRef = useRef<Move[]>([]);
+
+  const enterMatch = useCallback((matchId: string | null) => {
+    matchRef.current = matchId;
+    setActiveMatch(matchId);
+  }, []);
 
   const handleMessage = useCallback(
     (msg: ServerMsg) => {
       switch (msg.t) {
         case "matchFound":
+          enterMatch(msg.matchId);
           send({
             type: "MATCH_FOUND",
             matchId: msg.matchId,
+            youId: msg.youId,
             players: msg.players,
             difficulty: msg.difficulty,
           });
@@ -64,82 +64,64 @@ export function useArena(intent: ArenaIntent) {
         case "countdown":
           send({ type: "COUNTDOWN", secondsLeft: msg.secondsLeft });
           break;
-        case "matchStart": {
-          const given = msg.givens.map((v) => v !== 0);
-          setBs({
-            board: msg.givens.slice(),
-            given,
-            notes: emptyNotes(),
-            wrong: new Set<number>(),
-            mistakes: 0,
-          });
+        case "matchStart":
+          setBs(freshBoard(msg.givens));
           send({ type: "MATCH_START", startTs: msg.startTs, players: msg.players });
           break;
-        }
         case "moveAck":
-          setBs((prev) => {
-            const wrong = new Set(prev.wrong);
-            let mistakes = prev.mistakes;
-            if (msg.ok) {
-              wrong.delete(msg.cell);
-            } else if (!wrong.has(msg.cell)) {
-              wrong.add(msg.cell);
-              mistakes += 1;
-            }
-            return { ...prev, wrong, mistakes };
-          });
+          setBs((prev) => applyAck(prev, msg.cell, msg.ok));
           break;
         case "opponentProgress":
-          setOpponents((prev) => {
-            const next = new Map(prev);
-            next.set(msg.progress.playerId, msg.progress);
-            return next;
-          });
+          setOpponents((prev) => new Map(prev).set(msg.progress.playerId, msg.progress));
           break;
         case "stateSnapshot": {
-          setBs((prev) => ({
-            ...prev,
-            board: msg.you.cells.slice(),
-            notes: msg.you.notes.map((n) => n.slice()),
-          }));
-          setOpponents(() => {
-            const next = new Map<string, ShadowProgress>();
-            for (const o of msg.opponents) next.set(o.playerId, o);
-            return next;
-          });
+          const unsent = unsentRef.current;
+          unsentRef.current = [];
+          enterMatch(msg.matchId);
+          setBs(fromSnapshot(msg, unsent));
+          setOpponents(new Map(msg.opponents.map((o) => [o.playerId, o])));
           setServerOffset(msg.serverNow - Date.now());
+          send({
+            type: "RESUME",
+            matchId: msg.matchId,
+            youId: msg.youId,
+            players: msg.players,
+            difficulty: msg.difficulty,
+            startTs: msg.startTs,
+          });
           break;
         }
         case "matchOver":
+          enterMatch(null);
           send({ type: "MATCH_OVER", results: msg.results });
           break;
         case "error":
+          if (msg.code === "match_gone") enterMatch(null);
           send({ type: "SERVER_ERROR", code: msg.code, message: msg.message });
           break;
         case "pong":
           break;
       }
     },
-    [send],
+    [send, enterMatch],
   );
 
-  // open the socket once, send the join intent on connect
+  // open the socket once; on every (re)connect either resume the match or join one
   useEffect(() => {
-    const params = new URLSearchParams({ id: identity.id, handle: identity.handle });
     const client = new WsClient({
-      url: `${WS_URL}/ws?${params.toString()}`,
+      url: () => {
+        const params = new URLSearchParams({ key: identity.key, handle: identity.handle });
+        if (matchRef.current !== null) params.set("match", matchRef.current);
+        return `${WS_URL}/ws?${params.toString()}`;
+      },
       onMessage: handleMessage,
       onStateChange: (state) => {
         setConn(state);
-        if (state === "open") {
-          // (re)announce intent — server is idempotent on rejoin
-          if (intent.kind === "queue") client.send({ t: "joinQueue", difficulty: intent.difficulty });
-          else client.send({ t: "joinRoom", code: intent.code });
-          if (!startedRef.current) {
-            send({ type: "CONNECTED" });
-            startedRef.current = true;
-          }
-        }
+        if (state !== "open") return;
+        if (matchRef.current !== null) unsentRef.current = client.unsent().filter(isMove);
+        else if (intent.kind === "queue") client.send({ t: "joinQueue", difficulty: intent.difficulty });
+        else if (intent.kind === "room") client.send({ t: "joinRoom", code: intent.code });
+        send({ type: "CONNECTED" });
       },
     });
     clientRef.current = client;
@@ -148,82 +130,37 @@ export function useArena(intent: ArenaIntent) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const locked = useCallback((i: number) => bs.given[i] === true, [bs.given]);
+  const play = useCallback(
+    (move: Move) => {
+      if (snapshot.value !== "playing" || bs.given[move.cell]) return;
+      setBs((prev) => applyMove(prev, move));
+      clientRef.current?.send(move);
+    },
+    [snapshot.value, bs.given],
+  );
 
   const place = useCallback(
     (digit: number) => {
-      const client = clientRef.current;
-      if (sel == null || client == null) return;
-      if (snapshot.value !== "playing") return;
-      if (locked(sel)) return;
-
-      if (notesMode && bs.board[sel] === 0) {
-        setBs((prev) => {
-          const notes = prev.notes.map((n) => n.slice());
-          const arr = notes[sel] ?? [];
-          const k = arr.indexOf(digit);
-          if (k >= 0) arr.splice(k, 1);
-          else {
-            arr.push(digit);
-            arr.sort((x, y) => x - y);
-          }
-          notes[sel] = arr;
-          return { ...prev, notes };
-        });
-        client.send({ t: "noteMove", cell: sel, value: digit });
-        return;
-      }
-
-      if (bs.board[sel] === digit) {
-        // tapping the same number clears it
-        setBs((prev) => {
-          const board = prev.board.slice();
-          board[sel] = 0;
-          const wrong = new Set(prev.wrong);
-          wrong.delete(sel);
-          return { ...prev, board, wrong };
-        });
-        client.send({ t: "eraseMove", cell: sel });
-        return;
-      }
-
-      // optimistic place; server reconciles via moveAck
-      setBs((prev) => {
-        const board = prev.board.slice();
-        const notes = prev.notes.map((n) => n.slice());
-        board[sel] = digit;
-        notes[sel] = [];
-        for (const p of peersOf(sel)) {
-          const pn = notes[p] ?? [];
-          const k = pn.indexOf(digit);
-          if (k >= 0) pn.splice(k, 1);
-        }
-        const wrong = new Set(prev.wrong);
-        wrong.delete(sel);
-        return { ...prev, board, notes, wrong };
-      });
-      client.send({ t: "placeMove", cell: sel, value: digit });
+      if (sel == null) return;
+      if (notesMode && bs.board[sel] === 0) play({ t: "noteMove", cell: sel, value: digit });
+      // tapping the same number clears it
+      else if (bs.board[sel] === digit) play({ t: "eraseMove", cell: sel });
+      else play({ t: "placeMove", cell: sel, value: digit });
     },
-    [sel, snapshot.value, notesMode, bs.board, locked],
+    [sel, notesMode, bs.board, play],
   );
 
   const erase = useCallback(() => {
-    const client = clientRef.current;
-    if (sel == null || client == null || locked(sel)) return;
+    if (sel == null) return;
     if (bs.board[sel] === 0 && (bs.notes[sel]?.length ?? 0) === 0) return;
-    setBs((prev) => {
-      const board = prev.board.slice();
-      const notes = prev.notes.map((n) => n.slice());
-      board[sel] = 0;
-      notes[sel] = [];
-      const wrong = new Set(prev.wrong);
-      wrong.delete(sel);
-      return { ...prev, board, notes, wrong };
-    });
-    client.send({ t: "eraseMove", cell: sel });
-  }, [sel, bs.board, bs.notes, locked]);
+    play({ t: "eraseMove", cell: sel });
+  }, [sel, bs.board, bs.notes, play]);
 
-  const ready = useCallback(() => clientRef.current?.send({ t: "ready" }), []);
+  /** Give up the match (or the wait for one). If we're offline, the server's grace window does it. */
+  const leave = useCallback(() => {
+    if (matchRef.current !== null) clientRef.current?.send({ t: "leaveMatch" });
+    enterMatch(null);
+  }, [enterMatch]);
 
   // combine local duplicate-conflicts (for feel) with server-confirmed wrongs
   const conflicts = useMemo(() => {
@@ -236,8 +173,7 @@ export function useArena(intent: ArenaIntent) {
   const filled = useMemo(() => bs.board.filter((v) => v !== 0).length, [bs.board]);
 
   return {
-    identity,
-    phase: snapshot.value as string,
+    phase: snapshot.value,
     context: snapshot.context,
     conn,
     board: bs.board,
@@ -249,15 +185,12 @@ export function useArena(intent: ArenaIntent) {
     notesMode,
     conflicts,
     remaining,
-    opponents: useMemo(
-      () => [...opponents.values()].filter((o) => o.playerId !== identity.id),
-      [opponents, identity.id],
-    ),
+    opponents: useMemo(() => [...opponents.values()], [opponents]),
     serverOffset,
     select: setSel,
     place,
     erase,
     toggleNotes: useCallback(() => setNotesMode((m) => !m), []),
-    ready,
+    leave,
   };
 }

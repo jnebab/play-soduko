@@ -1,7 +1,10 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Difficulty } from "@sudoku/engine";
 import { Home } from "./ui/Home.js";
+import { preload3D } from "./ui/lazy3d.js";
+import { useViewMode } from "./ui/viewMode.js";
 import { SoloGame } from "./solo/SoloGame.js";
+import { activeMatch } from "./arena/activeMatch.js";
 import { ArenaGame, type ArenaIntent } from "./arena/ArenaGame.js";
 
 type Theme = "light" | "dark";
@@ -11,9 +14,23 @@ type Route =
   | { view: "solo"; difficulty: Difficulty; nonce: number }
   | { view: "arena"; intent: ArenaIntent };
 
+/** A reload in the middle of a match goes straight back into it. */
+function initialRoute(): Route {
+  const matchId = activeMatch();
+  return matchId === null
+    ? { view: "home" }
+    : { view: "arena", intent: { kind: "resume", matchId } };
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>("light");
-  const [route, setRoute] = useState<Route>({ view: "home" });
+  const [view, toggleView] = useViewMode();
+  const [route, setRoute] = useState<Route>(initialRoute);
+
+  // Have the 3D board ready by the time a difficulty has been picked.
+  useEffect(() => {
+    if (view === "3d") preload3D();
+  }, [view]);
 
   const toggleTheme = useCallback(() => setTheme((t) => (t === "light" ? "dark" : "light")), []);
   const goHome = useCallback(() => setRoute({ view: "home" }), []);
@@ -27,6 +44,8 @@ export function App() {
           <Home
             theme={theme}
             onToggleTheme={toggleTheme}
+            view={view}
+            onToggleView={toggleView}
             onStartSolo={(difficulty) => setRoute({ view: "solo", difficulty, nonce: 0 })}
             onQuickMatch={(difficulty) =>
               setRoute({ view: "arena", intent: { kind: "queue", difficulty } })
@@ -41,6 +60,8 @@ export function App() {
             difficulty={route.difficulty}
             theme={theme}
             onToggleTheme={toggleTheme}
+            view={view}
+            onToggleView={toggleView}
             onExit={goHome}
             onPlayAgain={() =>
               setRoute({ view: "solo", difficulty: route.difficulty, nonce: route.nonce + 1 })
@@ -49,7 +70,14 @@ export function App() {
         )}
 
         {route.view === "arena" && (
-          <ArenaGame intent={route.intent} theme={theme} onToggleTheme={toggleTheme} onExit={goHome} />
+          <ArenaGame
+            intent={route.intent}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            view={view}
+            onToggleView={toggleView}
+            onExit={goHome}
+          />
         )}
       </div>
     </div>

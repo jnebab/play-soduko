@@ -70,12 +70,16 @@ class NoteMove(BaseModel):
     value: int
 
 
+class LeaveMatch(BaseModel):
+    t: Literal["leaveMatch"]
+
+
 class Ping(BaseModel):
     t: Literal["ping"]
 
 
 ClientMsg = Annotated[
-    JoinQueue | JoinRoom | Ready | PlaceMove | EraseMove | NoteMove | Ping,
+    JoinQueue | JoinRoom | Ready | PlaceMove | EraseMove | NoteMove | LeaveMatch | Ping,
     Field(discriminator="t"),
 ]
 
@@ -88,6 +92,7 @@ CLIENT_MSG_ADAPTER: TypeAdapter[ClientMsg] = TypeAdapter(ClientMsg)
 class MatchFound(BaseModel):
     t: Literal["matchFound"] = "matchFound"
     matchId: str
+    youId: str  # which of `players` the recipient is
     players: list[PlayerPublic]
     difficulty: Difficulty
 
@@ -118,10 +123,19 @@ class OpponentProgress(BaseModel):
 class YouState(BaseModel):
     cells: list[int]
     notes: list[list[int]]
+    wrong: list[int]  # the player's own wrong cells, as already told by moveAck
+    mistakes: int
 
 
 class StateSnapshot(BaseModel):
+    """Everything needed to rebuild a match from nothing, e.g. after a reload."""
+
     t: Literal["stateSnapshot"] = "stateSnapshot"
+    matchId: str
+    youId: str
+    difficulty: Difficulty
+    players: list[PlayerPublic]
+    givens: list[int]  # length 81; NO solution
     you: YouState
     opponents: list[ShadowProgress]
     startTs: int

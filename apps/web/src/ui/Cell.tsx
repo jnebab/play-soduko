@@ -1,7 +1,5 @@
 import { memo } from "react";
-
-export type CellVariant = "given" | "user" | "hint" | "err" | null;
-export type CellHighlight = "sel" | "same" | "peer" | null;
+import type { CellHighlight, CellVariant } from "./cellLook.js";
 
 export interface CellProps {
   index: number;

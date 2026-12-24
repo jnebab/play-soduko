@@ -3,7 +3,8 @@ import type { ClientMsg, ServerMsg } from "@sudoku/engine";
 export type ConnectionState = "connecting" | "open" | "closed";
 
 export interface WsClientOptions {
-  url: string;
+  /** evaluated on every attempt, since what we ask for changes once in a match */
+  url: () => string;
   onMessage: (msg: ServerMsg) => void;
   onStateChange?: (state: ConnectionState) => void;
   /** ms between heartbeat pings */
@@ -44,7 +45,7 @@ export class WsClient {
 
   private open(): void {
     this.opts.onStateChange("connecting");
-    const ws = new WebSocket(this.opts.url);
+    const ws = new WebSocket(this.opts.url());
     this.ws = ws;
 
     ws.onopen = () => {
@@ -105,6 +106,11 @@ export class WsClient {
     const pending = this.outbox;
     this.outbox = [];
     for (const msg of pending) this.ws.send(JSON.stringify(msg));
+  }
+
+  /** Messages waiting for a connection. On "open" these are about to be sent. */
+  unsent(): readonly ClientMsg[] {
+    return this.outbox;
   }
 
   /** Send a message, queueing it if the socket is not open. */
