@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -27,10 +28,12 @@ def _now() -> datetime:
 async def get_or_create_user(session: AsyncSession, user_id: str, handle: str) -> User:
     user = await session.get(User, user_id)
     if user is None:
-        user = User(id=user_id, handle=handle)
-        session.add(user)
-        await session.commit()
-        await session.refresh(user)
+        session.add(User(id=user_id, handle=handle))
+        try:
+            await session.commit()
+        except IntegrityError:  # another connection of theirs got there first
+            await session.rollback()
+        user = await session.get_one(User, user_id)
     elif user.handle != handle:
         user.handle = handle
         session.add(user)

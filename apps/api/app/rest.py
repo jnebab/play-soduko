@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from . import store
 from .db import session_scope
+from .identity import public_id
 from .runtime import matchmaking
 
 router = APIRouter()
@@ -23,11 +24,11 @@ async def health() -> dict[str, str]:
 
 @router.get("/me")
 async def me(
-    id: str = Query(...),
+    key: str = Query(..., min_length=1),
     handle: str = Query("Player"),
 ) -> dict[str, object]:
     async with session_scope() as session:
-        user = await store.get_or_create_user(session, id, handle)
+        user = await store.get_or_create_user(session, public_id(key), handle)
         return {"id": user.id, "handle": user.handle, "rating": user.rating}
 
 

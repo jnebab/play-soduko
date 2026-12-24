@@ -4,7 +4,7 @@ import { I, Svg } from "../icons.js";
 export interface ArenaResultsProps {
   results: MatchResult[];
   players: PlayerPublic[];
-  youId: string;
+  youId: string | null;
   onExit: () => void;
 }
 
@@ -19,6 +19,13 @@ export function ArenaResults({ results, players, youId, onExit }: ArenaResultsPr
   const sorted = [...results].sort((a, b) => a.placement - b.placement);
   const you = results.find((r) => r.playerId === youId);
   const won = you?.placement === 1;
+  // Nobody completed the board, so the match ended because someone left.
+  const forfeit = results.every((r) => r.finishMs === null);
+
+  let summary = "Better luck next race";
+  if (forfeit) summary = won ? "Your opponent left the race" : "You were away too long";
+  else if (you?.finishMs != null)
+    summary = `Finished in ${formatTime(Math.floor(you.finishMs / 1000))}`;
 
   return (
     <div className="solved">
@@ -26,11 +33,7 @@ export function ArenaResults({ results, players, youId, onExit }: ArenaResultsPr
         <Svg d={I.trophy} w={40} />
       </div>
       <h2>{won ? "You won!" : you ? `${ordinal(you.placement)} place` : "Match over"}</h2>
-      <div className="ps">
-        {you?.finishMs != null
-          ? `Finished in ${formatTime(Math.floor(you.finishMs / 1000))}`
-          : "Better luck next race"}
-      </div>
+      <div className="ps">{summary}</div>
 
       <div className="results">
         {sorted.map((r) => (

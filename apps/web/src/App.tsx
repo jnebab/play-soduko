@@ -4,6 +4,7 @@ import { Home } from "./ui/Home.js";
 import { preload3D } from "./ui/lazy3d.js";
 import { useViewMode } from "./ui/viewMode.js";
 import { SoloGame } from "./solo/SoloGame.js";
+import { activeMatch } from "./arena/activeMatch.js";
 import { ArenaGame, type ArenaIntent } from "./arena/ArenaGame.js";
 
 type Theme = "light" | "dark";
@@ -13,10 +14,18 @@ type Route =
   | { view: "solo"; difficulty: Difficulty; nonce: number }
   | { view: "arena"; intent: ArenaIntent };
 
+/** A reload in the middle of a match goes straight back into it. */
+function initialRoute(): Route {
+  const matchId = activeMatch();
+  return matchId === null
+    ? { view: "home" }
+    : { view: "arena", intent: { kind: "resume", matchId } };
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>("light");
   const [view, toggleView] = useViewMode();
-  const [route, setRoute] = useState<Route>({ view: "home" });
+  const [route, setRoute] = useState<Route>(initialRoute);
 
   // Have the 3D board ready by the time a difficulty has been picked.
   useEffect(() => {

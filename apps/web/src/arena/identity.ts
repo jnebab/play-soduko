@@ -1,29 +1,37 @@
 /** Persistent anonymous identity for arena play (MVP auth). */
 export interface Identity {
-  id: string;
+  /**
+   * Secret: whoever holds it can play as this player, so it goes to the server
+   * and nowhere else. Other players see an id the server derives from it.
+   */
+  key: string;
   handle: string;
 }
 
-const KEY = "sudoku.identity";
+const STORAGE_KEY = "sudoku.identity";
 
-function randomId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+function randomKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function stored(): Partial<Identity> {
+  try {
+    return (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {}) as Partial<Identity>;
+  } catch {
+    return {};
+  }
 }
 
 export function getIdentity(): Identity {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as Identity;
-  } catch {
-    /* ignore storage errors */
-  }
+  const saved = stored();
   const identity: Identity = {
-    id: randomId(),
-    handle: `Player-${Math.floor(1000 + Math.random() * 9000)}`,
+    // Older versions stored an `id` that was shown to opponents: never reuse it.
+    key: saved.key ?? randomKey(),
+    handle: saved.handle ?? `Player-${Math.floor(1000 + Math.random() * 9000)}`,
   };
   try {
-    localStorage.setItem(KEY, JSON.stringify(identity));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
   } catch {
     /* ignore storage errors */
   }

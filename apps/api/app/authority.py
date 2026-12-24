@@ -12,7 +12,7 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import store
@@ -20,6 +20,8 @@ from .config import Settings
 from .connections import ConnectionManager
 from .schemas import (
     Countdown,
+    Difficulty,
+    MatchFound,
     MatchOver,
     MatchResult,
     MatchStart,
@@ -47,6 +49,7 @@ class PlayerState:
     finish_ms: int | None = None
     placement: int = 0
     dirty: bool = False
+    forfeited: bool = False
 
 
 class GameAuthority:
@@ -54,14 +57,14 @@ class GameAuthority:
         self,
         *,
         match_id: str,
-        difficulty: str,
+        difficulty: Difficulty,
         givens: list[int],
         solution: list[int],
         players: list[PlayerPublic],
         manager: ConnectionManager,
         settings: Settings,
         persist: bool = True,
-        on_finish: Callable[[str], Awaitable[None]] | None = None,
+        on_finish: Callable[[str, MatchOver], None] | None = None,
         bots: set[str] | None = None,
     ) -> None:
         self.match_id = match_id
@@ -94,18 +97,19 @@ class GameAuthority:
         self._lifecycle_task = asyncio.create_task(self._run())
 
     async def _run(self) -> None:
-        players = [st.public for st in self.players.values()]
         # 3·2·1 countdown
         for n in range(self.settings.countdown_seconds, 0, -1):
             await self._broadcast(Countdown(secondsLeft=n))
             await asyncio.sleep(1)
         await self._broadcast(Countdown(secondsLeft=0))
+        if self.status != "countdown":
+            return  # somebody left before it began
 
         # GO
         self.status = "playing"
         self.start_ts = now_ms()
         await self._broadcast(
-            MatchStart(givens=self.givens, startTs=self.start_ts, players=players)
+            MatchStart(givens=self.givens, startTs=self.start_ts, players=self._public())
         )
         self._progress_task = asyncio.create_task(self._progress_loop())
         for bot_id in self._bots:
@@ -157,7 +161,7 @@ class GameAuthority:
             st.dirty = False
             progress = self._shadow(pid)
             for other in self.players:
-                if other != pid:
+                if other != pid and not self.players[other].forfeited:
                     await self.manager.send(other, OpponentProgress(progress=progress))
 
     # ----------------------------- inbound -----------------------------------
@@ -225,9 +229,22 @@ class GameAuthority:
         st.finish_ms = now_ms() - self.start_ts
         self._finish_order.append(player_id)
         # Architecture: match ends on the FIRST correct completion.
-        await self._finish(winner_id=player_id)
+        await self._finish()
 
-    async def _finish(self, winner_id: str | None) -> None:
+    async def forfeit(self, player_id: str) -> None:
+        """A player left for good. They place last, and the match ends once there
+        is nobody left to race."""
+        st = self.players.get(player_id)
+        if st is None or st.forfeited:
+            return
+        st.forfeited = True
+        if self.status == "finished":
+            return  # already decided; they just won't be told
+        left = [pid for pid, p in self.players.items() if not p.forfeited]
+        if len(left) <= 1 or all(pid in self._bots for pid in left):
+            await self._finish()
+
+    async def _finish(self) -> None:
         if self.status == "finished":
             return
         self.status = "finished"
@@ -237,13 +254,16 @@ class GameAuthority:
         results = self._compute_results()
         if self.persist:
             try:
-                results = await store.finish_match(self.match_id, winner_id, results)
+                results = await store.finish_match(self.match_id, results[0].playerId, results)
             except Exception:  # noqa: BLE001 - never let persistence kill the match end
                 log.exception("failed to persist match %s", self.match_id)
 
-        await self._broadcast(MatchOver(results=results))
+        # Release the players first: whoever hears matchOver may re-queue at once,
+        # and whoever reconnects from here on is sent the stored result.
+        over = MatchOver(results=results)
         if self._on_finish is not None:
-            await self._on_finish(self.match_id)
+            self._on_finish(self.match_id, over)
+        await self._broadcast(over)
 
         # Cancel bot loops LAST: when a bot completes, _finish runs inside that
         # bot's own task — cancelling earlier would abort this method (at the
@@ -252,10 +272,17 @@ class GameAuthority:
             task.cancel()
 
     def _compute_results(self) -> list[MatchResult]:
-        # finishers first (by finish order), then the rest by filled desc / mistakes asc
+        # finishers first (by finish order), then the rest by filled desc / mistakes
+        # asc, with anyone who left behind everyone who stayed
         finishers = list(self._finish_order)
         rest = [pid for pid in self.players if pid not in self._finish_order]
-        rest.sort(key=lambda pid: (-self._filled(pid), self.players[pid].mistakes))
+        rest.sort(
+            key=lambda pid: (
+                self.players[pid].forfeited,
+                -self._filled(pid),
+                self.players[pid].mistakes,
+            )
+        )
         ordered = finishers + rest
 
         results: list[MatchResult] = []
@@ -303,17 +330,39 @@ class GameAuthority:
         st = self.players[player_id]
         opponents = [self._shadow(pid) for pid in self.players if pid != player_id]
         return StateSnapshot(
-            you=YouState(cells=list(st.cells), notes=[list(n) for n in st.notes]),
+            matchId=self.match_id,
+            youId=player_id,
+            difficulty=self.difficulty,
+            players=self._public(),
+            givens=self.givens,
+            you=YouState(
+                cells=list(st.cells),
+                notes=[list(n) for n in st.notes],
+                wrong=[i for i, v in enumerate(st.cells) if v not in (0, self._solution[i])],
+                mistakes=st.mistakes,
+            ),
             opponents=opponents,
             startTs=self.start_ts,
             serverNow=now_ms(),
         )
 
+    def match_found_for(self, player_id: str) -> MatchFound:
+        return MatchFound(
+            matchId=self.match_id,
+            youId=player_id,
+            players=self._public(),
+            difficulty=self.difficulty,
+        )
+
     # ----------------------------- helpers -----------------------------------
 
+    def _public(self) -> list[PlayerPublic]:
+        return [st.public for st in self.players.values()]
+
     async def _broadcast(self, msg: object) -> None:
-        for pid in self.players:
-            await self.manager.send(pid, msg)  # type: ignore[arg-type]
+        for pid, st in self.players.items():
+            if not st.forfeited:  # they may already be in their next match
+                await self.manager.send(pid, msg)  # type: ignore[arg-type]
 
     async def shutdown(self) -> None:
         for task in (self._progress_task, self._lifecycle_task, *self._bot_tasks):

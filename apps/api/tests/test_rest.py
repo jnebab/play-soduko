@@ -20,7 +20,7 @@ def test_health_and_no_solution_leak():
                 assert any(v == 0 for v in value), "givens must contain blanks, not a solution"
 
         # /me upserts and returns a rating
-        me = client.get("/me", params={"id": "u-rest", "handle": "Rae"}).json()
+        me = client.get("/me", params={"key": "u-rest", "handle": "Rae"}).json()
         assert me["handle"] == "Rae"
         assert me["rating"] == 1000
 
@@ -36,3 +36,15 @@ def test_create_match_returns_room_code():
         r = client.post("/matches", json={"difficulty": "hard"})
         assert r.status_code == 200
         assert len(r.json()["code"]) == 4
+
+
+def test_me_identifies_by_key_not_by_public_id():
+    from app.main import app
+
+    with TestClient(app) as client:
+        ann = client.get("/me", params={"key": "me-ann", "handle": "Ann"}).json()
+        assert "me-ann" not in str(ann)
+        # someone who only knows her id can't rename her
+        client.get("/me", params={"key": ann["id"], "handle": "Mallory"})
+        again = client.get("/me", params={"key": "me-ann", "handle": "Ann"}).json()
+        assert again == ann

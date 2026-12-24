@@ -289,6 +289,15 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.ov-ask {
+  font-family: "Fraunces", serif;
+  font-size: 28px;
+  font-weight: 600;
+}
+.ov-card .primary {
+  margin: 0 auto;
+  min-width: 180px;
+}
 .ov-sub {
   color: var(--muted);
   font-size: 13px;

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     min_players: int = 2
     max_players: int = 4
     progress_hz: float = 3.0
+    # how long a disconnected player keeps their seat before forfeiting
+    forfeit_grace_seconds: float = 60.0
     move_rate_limit: int = 25  # max moves / second / connection
 
     # bot opponent fallback — if no human joins the queue within this window,

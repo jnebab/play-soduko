@@ -37,19 +37,25 @@ export type ClientMsg =
   | { t: "placeMove"; cell: number; value: number }
   | { t: "eraseMove"; cell: number }
   | { t: "noteMove"; cell: number; value: number }
+  | { t: "leaveMatch" }
   | { t: "ping" };
 
 /* ----------------------------- Server → Client ---------------------------- */
 
 export type ServerMsg =
-  | { t: "matchFound"; matchId: string; players: PlayerPublic[]; difficulty: Difficulty }
+  | { t: "matchFound"; matchId: string; youId: string; players: PlayerPublic[]; difficulty: Difficulty }
   | { t: "countdown"; secondsLeft: number }
   | { t: "matchStart"; givens: number[]; startTs: number; players: PlayerPublic[] }
   | { t: "moveAck"; cell: number; ok: boolean }
   | { t: "opponentProgress"; progress: ShadowProgress }
   | {
       t: "stateSnapshot";
-      you: { cells: number[]; notes: number[][] };
+      matchId: string;
+      youId: string;
+      difficulty: Difficulty;
+      players: PlayerPublic[];
+      givens: number[];
+      you: { cells: number[]; notes: number[][]; wrong: number[]; mistakes: number };
       opponents: ShadowProgress[];
       startTs: number;
       serverNow: number;
