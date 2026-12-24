@@ -15,6 +15,14 @@ export default defineConfig({
   server: {
     port: 5173,
   },
+  build: {
+    // three.js is ~550 kB, but it is its own lazy chunk (see src/ui/lazy3d.tsx).
+    chunkSizeWarningLimit: 600,
+  },
+  optimizeDeps: {
+    // Lazily imported, so Vite would only discover these mid-game and reload the page.
+    include: ["three", "three/addons/geometries/RoundedBoxGeometry.js"],
+  },
   test: {
     globals: true,
     environment: "jsdom",

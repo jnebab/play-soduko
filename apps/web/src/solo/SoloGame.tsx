@@ -1,8 +1,10 @@
 import { formatTime, type Difficulty } from "@sudoku/engine";
 import { I, Svg } from "../icons.js";
-import { Board } from "../ui/Board.js";
 import { Controls } from "../ui/Controls.js";
+import { GameBoard } from "../ui/GameBoard.js";
 import { NumberPad } from "../ui/NumberPad.js";
+import { ViewToggle } from "../ui/ViewToggle.js";
+import type { ViewMode } from "../ui/viewMode.js";
 import { useSoloGame } from "./useSoloGame.js";
 import { Solved } from "./Solved.js";
 
@@ -12,12 +14,22 @@ export interface SoloGameProps {
   difficulty: Difficulty;
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  view: ViewMode;
+  onToggleView: () => void;
   onExit: () => void;
   /** restart with a fresh puzzle of the same difficulty */
   onPlayAgain: () => void;
 }
 
-export function SoloGame({ difficulty, theme, onToggleTheme, onExit, onPlayAgain }: SoloGameProps) {
+export function SoloGame({
+  difficulty,
+  theme,
+  onToggleTheme,
+  view,
+  onToggleView,
+  onExit,
+  onPlayAgain,
+}: SoloGameProps) {
   const g = useSoloGame(difficulty);
 
   if (g.state.status === "solved") {
@@ -40,6 +52,7 @@ export function SoloGame({ difficulty, theme, onToggleTheme, onExit, onPlayAgain
         </button>
         <div className="gtitle">{cap(difficulty)}</div>
         <div className="hgroup">
+          <ViewToggle view={view} onToggle={onToggleView} />
           <button type="button" className="icon-btn" onClick={onToggleTheme}>
             <Svg d={theme === "light" ? I.moon : I.sun} />
           </button>
@@ -65,7 +78,9 @@ export function SoloGame({ difficulty, theme, onToggleTheme, onExit, onPlayAgain
       </div>
 
       <div className="board-pad">
-        <Board
+        <GameBoard
+          view={view}
+          theme={theme}
           board={g.state.board}
           notes={g.state.notes}
           given={g.state.given}

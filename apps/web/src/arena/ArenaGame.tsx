@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { formatTime, type ShadowProgress } from "@sudoku/engine";
 import { I, Svg } from "../icons.js";
-import { Board } from "../ui/Board.js";
 import { Controls } from "../ui/Controls.js";
+import { GameBoard } from "../ui/GameBoard.js";
 import { NumberPad } from "../ui/NumberPad.js";
+import { ViewToggle } from "../ui/ViewToggle.js";
+import type { ViewMode } from "../ui/viewMode.js";
 import { ArenaResults } from "./ArenaResults.js";
 import { ShadowBoard } from "./ShadowBoard.js";
 import { useArena, type ArenaIntent } from "./useArena.js";
@@ -14,6 +16,8 @@ export interface ArenaGameProps {
   intent: ArenaIntent;
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  view: ViewMode;
+  onToggleView: () => void;
   onExit: () => void;
 }
 
@@ -28,7 +32,14 @@ function useNow(active: boolean): number {
   return now;
 }
 
-export function ArenaGame({ intent, theme, onToggleTheme, onExit }: ArenaGameProps) {
+export function ArenaGame({
+  intent,
+  theme,
+  onToggleTheme,
+  view,
+  onToggleView,
+  onExit,
+}: ArenaGameProps) {
   const a = useArena(intent);
   const playing = a.phase === "playing";
   const now = useNow(playing);
@@ -88,6 +99,7 @@ export function ArenaGame({ intent, theme, onToggleTheme, onExit }: ArenaGamePro
         </button>
         <div className="gtitle">Arena{a.context.difficulty ? ` · ${a.context.difficulty}` : ""}</div>
         <div className="hgroup">
+          <ViewToggle view={view} onToggle={onToggleView} />
           <button type="button" className="icon-btn" onClick={onToggleTheme}>
             <Svg d={theme === "light" ? I.moon : I.sun} />
           </button>
@@ -111,7 +123,9 @@ export function ArenaGame({ intent, theme, onToggleTheme, onExit }: ArenaGamePro
 
       <div className="arena-body">
         <div className="board-pad">
-          <Board
+          <GameBoard
+            view={view}
+            theme={theme}
             board={a.board}
             notes={a.notes}
             given={a.given}
@@ -149,6 +163,8 @@ export function ArenaGame({ intent, theme, onToggleTheme, onExit }: ArenaGamePro
                 handle={p?.handle ?? "Opponent"}
                 rating={p?.rating}
                 online
+                view={view}
+                theme={theme}
               />
             );
           })}

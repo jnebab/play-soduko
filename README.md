@@ -59,6 +59,13 @@ Commands: `make test` (web + api), `make lint` (eslint/tsc + ruff/mypy),
   also tops up on startup and generates on demand, so it is an optimization, not
   a hard dependency.
 
+- The **3D board** (`apps/web/src/three`) is an alternative view of the same game
+  state, toggled with the cube button and remembered per device. It is a lazily
+  loaded three.js chunk behind `ui/GameBoard.tsx`: the 2D board shows while it
+  loads and takes over if WebGL or the download fails. All boards share one WebGL
+  context and nothing renders while they are at rest. Opponents are drawn from
+  cell states only, so the 3D view has no digits to leak.
+
 ## Status
 Solo, backend, realtime core, and the Arena client are implemented per the
 phased plan. Tests are green across both stacks (`make test`).

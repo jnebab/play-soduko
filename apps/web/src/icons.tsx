@@ -61,6 +61,12 @@ export const I: Record<string, ReactNode> = {
       <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
     </>
   ),
+  cube: (
+    <>
+      <path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z" />
+      <path d="M3.5 7.25L12 12l8.5-4.75M12 12v9.5" />
+    </>
+  ),
   bolt: <path d="M13 2L3 14h7l-1 8 10-12h-7z" />,
 };
 
